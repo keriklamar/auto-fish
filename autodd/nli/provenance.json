@@ -1,0 +1,12 @@
+{
+  "repo": "cointegrated/rubert-tiny-bilingual-nli",
+  "revision": "3907306f5e5d65e281a524c536883b766c89ded2",
+  "files": {
+    "config.json": "638e7fa23ec36477009c51ff58a4d10098e7755bb64bb37d7f6cde65b07c2add",
+    "vocab.txt": "f23c30b6a1f1b21926ef659a07c1bfaddd2fce80fbfd388226c5c10a0b8d80be",
+    "tokenizer.json": "b177f8e2180f8c6e966217bafa371a76523c1d079a1a83e089ffcb2296845231",
+    "tokenizer_config.json": "0d54178b7f5664f47a66e2be850bab492cb4298dba0699cc84bd7b68a7cbd730",
+    "special_tokens_map.json": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+    "model.safetensors": "bf08cca45624a7df05977fd8b910f3e6a07a99409ac1bdb6ed3183452c12b31a"
+  }
+}

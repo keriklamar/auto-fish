@@ -12,6 +12,7 @@ const jobs = [
   ["parseDocxSpike.js", [docx, path.join(FIX, "ref_parseDocx.json")]],
   ["parseSpike.js", [docx, json, path.join(FIX, "ref_runParse.json")]],
   ["markersSpike.js", []],
+  ["autoRubaHostSpike.js", []],
 ];
 
 let failed = 0;

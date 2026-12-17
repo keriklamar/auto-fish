@@ -1,4 +1,4 @@
-/* app.js — Auto Fish CEP-панель. Мастер по шагам внутри Premiere:
+﻿/* app.js — Auto Fish CEP-панель. Мастер по шагам внутри Premiere:
    Шаг 1 (файлы) -> Разобрать -> Шаг 2 (проверка, аккордеон) -> Порезать. */
 
 (function () {
@@ -106,6 +106,118 @@
     var f = e.target.files && e.target.files[0];
     if (f && f.path) setJson(f.path);
     e.target.value = "";
+  });
+
+  // ---------- авто-рыба ----------
+  var autoRuba = nodeRequire(npath.join(CORE, "autoRuba.js"));
+  var autoJson = "";
+  var autoBusy = false;
+  var autoStatus = $("status-ruba");
+
+  function callAutoHost(name, runDir) {
+    return new Promise(function (resolve, reject) {
+      var arg = JSON.stringify(runDir.replace(/\\/g, "/"));
+      csi.evalScript(name + "(" + arg + ")", function (reply) {
+        if (typeof reply === "string" && reply.indexOf("OK:") === 0) resolve(reply.slice(3));
+        else reject(new Error(reply || "Premiere не ответил."));
+      });
+    });
+  }
+
+  function refreshAutoRuba() {
+    var label = $("path-ruba-json");
+    label.textContent = autoJson || "не выбран";
+    label.title = autoJson;
+    label.classList.toggle("set", !!autoJson);
+    $("pick-ruba-json").disabled = autoBusy;
+    $("btn-ruba").disabled = autoBusy || !autoJson;
+  }
+
+  $("pick-ruba-json").addEventListener("click", function () { $("file-ruba-json").click(); });
+  $("file-ruba-json").addEventListener("change", function (event) {
+    var file = event.target.files && event.target.files[0];
+    if (file && file.path) {
+      autoJson = file.path;
+      setStatus(autoStatus, "");
+    }
+    event.target.value = "";
+    refreshAutoRuba();
+  });
+
+  $("btn-ruba").addEventListener("click", function () {
+    if (autoBusy || !autoJson) return;
+    var engine = autoRuba.installedEngine(EXT);
+    if (!engine) {
+      setStatus(autoStatus, "AutoDD не установлен. Запусти обновление Auto Fish.", "err");
+      return;
+    }
+    var selectedJson = autoJson;
+    var runDir;
+    try {
+      runDir = nfs.mkdtempSync(npath.join(nodeRequire("os").tmpdir(), "AutoFish-RUBA-"));
+    } catch (error) {
+      setStatus(autoStatus, error.message, "err");
+      return;
+    }
+    autoBusy = true;
+    autoJson = "";
+    refreshAutoRuba();
+    var stage;
+    var started = Date.now();
+    var progress = $("ruba-progress");
+    var timer = $("ruba-timer");
+    function tick() {
+      var seconds = Math.floor((Date.now() - started) / 1000);
+      var minutes = Math.floor(seconds / 60);
+      var rest = seconds % 60;
+      timer.textContent = stage + " · " + (minutes < 10 ? "0" : "") + minutes + ":" +
+                          (rest < 10 ? "0" : "") + rest;
+    }
+    function setStage(phase, text) {
+      progress.dataset.phase = phase;
+      stage = text;
+      tick();
+    }
+    progress.hidden = false;
+    setStage("check", "Получаю таймлайн");
+    setStatus(autoStatus, "");
+    var interval = window.setInterval(tick, 1000);
+    var result;
+    var applying = false;
+
+    callAutoHost("afExportAutoSource", runDir).then(function (duration) {
+      autoRuba.checkTranscriptCoverage(selectedJson, Number(duration));
+      setStage("search", "Ищу дубли");
+      return autoRuba.run({ engine: engine, json: selectedJson, xml: npath.join(runDir, "source.xml"),
+                            output: npath.join(runDir, "Result") });
+    }).then(function (built) {
+      result = built;
+      if (!built.plan.cut_frames.length) {
+        setStatus(autoStatus, "Готовых вырезов: 0. На проверку: " + built.deferred +
+          ". Сверено по петличкам: " + built.microphoneChecks + ".", "ok");
+        return null;
+      }
+      autoRuba.writeFrameCuts(runDir, built.plan);
+      setStage("cut", "Режу таймлайн");
+      applying = true;
+      return callAutoHost("afApplyAutoRuba", runDir);
+    }).then(function (applied) {
+      if (applied === null) return;
+      setStage("check", "Сверяю дорожки");
+      return autoRuba.verifyApplied(engine, result, npath.join(runDir, "source.xml"),
+                                   npath.join(runDir, "applied.xml")).then(function () {
+        setStatus(autoStatus, "Вырезано диапазонов: " + applied +
+          ". На проверку: " + result.deferred + ". Сверено по петличкам: " + result.microphoneChecks + ".", "ok");
+      });
+    }).catch(function (error) {
+      if (!applying) autoJson = selectedJson;
+      setStatus(autoStatus, error.message + "\nПапка прогона: " + runDir, "err");
+    }).then(function () {
+      window.clearInterval(interval);
+      progress.hidden = true;
+      autoBusy = false;
+      refreshAutoRuba();
+    });
   });
 
   // ---------- drag & drop ----------

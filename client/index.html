@@ -33,6 +33,24 @@
       <p id="seq-line" class="muted"></p>
       <div id="status" class="status"></div>
       <button class="btn primary big" id="btn-parse" disabled>Разобрать</button>
+
+      <details class="auto-ruba">
+        <summary>Авто-рыба из WITHOUT REZH</summary>
+        <div class="auto-ruba-fields">
+          <div class="pick">
+            <button class="btn" id="pick-ruba-json">Транскрипт .json</button>
+            <span class="path" id="path-ruba-json">не выбран</span>
+          </div>
+          <input type="file" id="file-ruba-json" accept=".json" hidden />
+          <p class="muted">Выбери JSON активной секвенции. Вырезы применятся к её таймлайну.</p>
+          <div id="ruba-progress" class="ruba-progress" hidden>
+            <span class="ruba-cat" aria-hidden="true"></span>
+            <p id="ruba-timer" class="muted"></p>
+          </div>
+          <div id="status-ruba" class="status" role="status" aria-live="polite"></div>
+          <button class="btn primary big" id="btn-ruba" disabled>Найти и вырезать дубли</button>
+        </div>
+      </details>
     </section>
 
     <!-- ============ ШАГ 2 ============ -->

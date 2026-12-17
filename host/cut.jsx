@@ -45,6 +45,182 @@ function afClip(s, max) {
     return s.length > max ? s.substr(0, max - 1) + "…" : s;
 }
 
+// AutoDD works on a snapshot of the active timeline captured immediately
+// before analysis. The Word workflow continues to use its original cut list.
+var afAutoRun = null;
+
+function afTimelineSignature(seq) {
+    var parts = [app.project.path, seq.sequenceID, seq.timebase, seq.zeroPoint, seq.end];
+    var collections = [seq.videoTracks, seq.audioTracks];
+    for (var k = 0; k < collections.length; k++) {
+        var tracks = collections[k];
+        parts.push(tracks.numTracks);
+        for (var i = 0; i < tracks.numTracks; i++) {
+            var clips = tracks[i].clips;
+            parts.push(tracks[i].id, clips.numItems);
+            for (var j = 0; j < clips.numItems; j++) {
+                var clip = clips[j];
+                parts.push(clip.nodeId, clip.start.ticks, clip.end.ticks,
+                    clip.inPoint.ticks, clip.outPoint.ticks,
+                    clip.projectItem ? clip.projectItem.nodeId : "");
+            }
+        }
+    }
+    return parts.join("|");
+}
+
+function afExportTimelineXML(seq, path) {
+    var file = new File(path);
+    if (!file.parent.exists) throw new Error("Premiere не видит папку экспорта XML: " + file.parent.fsName);
+    if (file.exists) throw new Error("Файл экспорта уже существует: " + file.fsName);
+    var result = seq.exportAsFinalCutProXML(file.fsName, 1);
+    // The exported file is what the analysis and verification stages consume.
+    var exported = new File(file.fsName);
+    if (!exported.exists || exported.length <= 0) {
+        throw new Error("Premiere не записал " + file.name + " (результат экспорта: " + String(result) + ")");
+    }
+}
+
+function afExportAutoSource(runDir) {
+    afAutoRun = null;
+    try {
+        var seq = app.project.activeSequence;
+        if (!seq) return "ERROR: нет активной секвенции";
+        var signature = afTimelineSignature(seq);
+        afExportTimelineXML(seq, runDir + "/source.xml");
+        afAutoRun = { dir: runDir, signature: signature };
+        return "OK:" + Number(seq.end) / 254016000000;
+    } catch (e) {
+        return "ERROR: " + e.toString();
+    }
+}
+
+function afTrackApi(track, qeTrack, method) {
+    if (track && typeof track[method] !== "undefined") return track;
+    if (qeTrack && typeof qeTrack[method] !== "undefined") return qeTrack;
+    throw new Error("Premiere не предоставляет настройку дорожки " + method);
+}
+
+function afApplyAutoRuba(runDir) {
+    var targets = [];
+    var seq = null;
+    var oldIn = null;
+    var oldOut = null;
+    var count = 0;
+    var pending = null;
+    var attempted = false;
+    try {
+        seq = app.project.activeSequence;
+        if (!seq || !afAutoRun || afAutoRun.dir !== runDir || afAutoRun.signature !== afTimelineSignature(seq)) {
+            return "ERROR: секвенция изменилась после начала анализа. Запусти сборку заново.";
+        }
+        var plan = afReadJSON(runDir + "/af_frame_cuts.json");
+        var ticks = Number(seq.timebase);
+        var endFrame = Math.round(Number(seq.end) / ticks);
+        if (!plan || !plan.cuts.length || !isFinite(endFrame) || Math.abs(plan.fps - 254016000000 / ticks) > 0.000001) {
+            return "ERROR: кадровый план не подходит к активной секвенции";
+        }
+        var cuts = plan.cuts;
+        var boundary = 0;
+        for (var i = 0; i < cuts.length; i++) {
+            var a = cuts[i][0], b = cuts[i][1];
+            if (a % 1 || b % 1 || !(boundary <= a && a < b && b <= endFrame)) {
+                return "ERROR: неверный диапазон кадров";
+            }
+            boundary = b;
+        }
+
+        app.enableQE();
+        var qeSeq = qe.project.getActiveSequence();
+        if (!qeSeq) return "ERROR: Premiere не предоставил активную секвенцию QE";
+        var collections = [seq.videoTracks, seq.audioTracks];
+        for (var k = 0; k < collections.length; k++) {
+            var tracks = collections[k];
+            for (i = 0; i < tracks.numTracks; i++) {
+                var track = tracks[i];
+                if (!track.clips.numItems) continue;
+                var qeTrack = null;
+                if (typeof track.isLocked === "undefined" || typeof track.isTargeted === "undefined" ||
+                    typeof track.setTargeted === "undefined") {
+                    qeTrack = k === 0 ? qeSeq.getVideoTrackAt(i) : qeSeq.getAudioTrackAt(i);
+                }
+                if (afTrackApi(track, qeTrack, "isLocked").isLocked()) {
+                    return "ERROR: разблокируй дорожку " + (k === 0 ? "V" : "A") + (i + 1);
+                }
+                var reader = afTrackApi(track, qeTrack, "isTargeted");
+                var setter = afTrackApi(track, qeTrack, "setTargeted");
+                targets.push({ reader: reader, setter: setter, previous: !!reader.isTargeted() });
+            }
+        }
+        for (i = 0; i < targets.length; i++) {
+            if (!targets[i].previous) {
+                targets[i].setter.setTargeted(true, true);
+                targets[i].changed = true;
+            }
+            if (!targets[i].reader.isTargeted()) throw new Error("не удалось нацелить дорожку");
+        }
+        oldIn = seq.getInPoint();
+        oldOut = seq.getOutPoint();
+        afAutoRun = null;
+        for (i = cuts.length - 1; i >= 0; i--) {
+            pending = cuts[i];
+            attempted = false;
+            // Converting an exact frame to seconds can land just below its tick.
+            // Keep the conversion on or just above it with a one-tick bias, far below an audio sample.
+            seq.setInPoint((pending[0] * ticks + 1) / 254016000000);
+            seq.setOutPoint((pending[1] * ticks + 1) / 254016000000);
+            var actualIn = Math.round(Number(seq.getInPointAsTime().ticks) / ticks);
+            var actualOut = Math.round(Number(seq.getOutPointAsTime().ticks) / ticks);
+            if (actualIn !== pending[0] || actualOut !== pending[1]) {
+                throw new Error("Premiere выставил In/Out " + actualIn + "–" + actualOut +
+                    " вместо " + pending[0] + "–" + pending[1]);
+            }
+            attempted = true;
+            qeSeq.extract();
+            var expectedEnd = endFrame - (pending[1] - pending[0]);
+            var actualEnd = Math.round(Number(seq.end) / ticks);
+            if (actualEnd !== expectedEnd) {
+                throw new Error("Extract на кадрах " + pending[0] + "–" + pending[1] +
+                    " сократил линейку на " + (endFrame - actualEnd) + " кадр. Ожидалось " +
+                    (endFrame - expectedEnd) + " кадр.");
+            }
+            endFrame = expectedEnd;
+            count++;
+            pending = null;
+        }
+        afExportTimelineXML(seq, runDir + "/applied.xml");
+        return "OK:" + count;
+    } catch (e) {
+        var details = pending ? "Операция " + (count + 1) + ". " : "";
+        if (count || attempted) {
+            details += "По длительности прошли " + count + " операций. " +
+                "Таймлайн мог измениться. Для повтора открой исходную копию. ";
+            try {
+                afExportTimelineXML(seq, runDir + "/partial.xml");
+                details += "Состояние линейки записано в partial.xml. ";
+            } catch (snapshotError) {
+                details += "Сохранить partial.xml не удалось. " + snapshotError.toString() + ". ";
+            }
+        }
+        return "ERROR: " + details + e.toString();
+    } finally {
+        for (var j = 0; j < targets.length; j++) {
+            if (targets[j].changed) {
+                try { targets[j].setter.setTargeted(targets[j].previous, true); } catch (ignored) {}
+            }
+        }
+        if (seq && oldIn !== null && oldOut !== null) {
+            try {
+                var duration = Number(seq.end) / 254016000000;
+                if (Number(oldIn) < 0 && typeof seq.clearInPoint === "function") seq.clearInPoint();
+                else seq.setInPoint(Math.max(0, Math.min(Number(oldIn), duration)));
+                if (Number(oldOut) < 0 && typeof seq.clearOutPoint === "function") seq.clearOutPoint();
+                else seq.setOutPoint(Number(oldOut) < 0 ? duration : Math.min(Number(oldOut), duration));
+            } catch (ignored) {}
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ВАЖНО: маркеры Premiere НЕ двигаются при ripple/extract. Поэтому:
 //   1) сначала все extract()
