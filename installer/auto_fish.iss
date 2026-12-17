@@ -5,7 +5,7 @@
 ; ============================================================================
 
 #define MyAppName "Auto Fish"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.1.0"
 #define MyAppPublisher "Kirill Fomenok"
 #define MyAppURL "https://github.com/keriklamar/auto-fish"
 
@@ -41,6 +41,9 @@ Type: filesandordirs; Name: "{userappdata}\Adobe\CEP\extensions\auto_fish_bridge
 
 [Files]
 Source: "staging\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{userprograms}\Auto Fish\Set up AutoDD"; Filename: "{app}\setup-autodd.bat"; WorkingDir: "{app}"
 
 [Registry]
 ; PlayerDebugMode=1 разрешает Premiere грузить неподписанное расширение.
