@@ -49,6 +49,22 @@ function fixture() {
       const start = Math.round(seq.in * 25);
       const stop = Math.round(seq.out * 25);
       extracts.push([start, stop]);
+      if (!this.noop) for (const track of [audio,video]) {
+        if (this.skipAudio && track===audio) continue;
+        const pieces=[];
+        for (const clip of track.clips) {
+          const a=Number(clip.start.ticks)/ticksPerFrame, b=Number(clip.end.ticks)/ticksPerFrame;
+          const add=(left,right,shift)=>{
+            if (right<=left) return;
+            const source=Number(clip.inPoint.ticks)/ticksPerFrame-a;
+            pieces.push({...clip,start:time(left-shift),end:time(right-shift),
+              inPoint:time(left+source),outPoint:time(right+source)});
+          };
+          add(a,Math.min(start,b),0);
+          add(Math.max(stop,a),b,stop-start);
+        }
+        track.clips=Object.assign(pieces,{numItems:pieces.length});
+      }
       if (!this.noop) seq.end = String(Number(seq.end) - (stop - start) * ticksPerFrame);
     },
   };
@@ -160,9 +176,24 @@ console.log("AutoDD Host: reverse extraction, synchronization check, stop condit
   assert.equal(f.extracts.length,0);
   f.host.afSnapshotWord("two");
   assert.match(f.host.autoFishCut(f.runDir,25,"one"),/^ERROR:/);
-  assert.equal(f.host.autoFishCut(f.runDir,25,"two"),"OK:2:0");
+  assert.equal(f.host.autoFishCut(f.runDir,25,"two"),"OK:2:0:6:0");
   assert.deepEqual(f.extracts,[[50,60],[10,15]]);
   assert.equal(f.video.isTargeted(),false);
   assert.equal(f.audio.isTargeted(),true);
   assert.match(f.host.autoFishCut(f.runDir,25,"two"),/^ERROR:/);
+}
+{
+  const f=fixture();
+  f.host.afReadJSON=()=>[[0.4,0.6]];
+  f.host.afSnapshotWord("verify");
+  f.qeSeq.skipAudio=true;
+  assert.match(f.host.autoFishCut(f.runDir,25,"verify"),/^ERROR:.*A1/);
+  assert.equal(f.video.isTargeted(),false);
+}
+{
+  const f=fixture();
+  const expected=f.host.afTrackLayout(f.seq,ticksPerFrame,[]);
+  f.audio.clips[0].inPoint=time(1);
+  f.audio.clips[0].outPoint=time(101);
+  assert.throws(()=>f.host.afVerifyLayout(expected,f.host.afTrackLayout(f.seq,ticksPerFrame,[])),/A1/);
 }

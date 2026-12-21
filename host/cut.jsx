@@ -114,6 +114,63 @@ function afApplyAutoRuba(runDir) {
     return afApplyFrames(runDir, null);
 }
 
+// Predict the surviving pieces of each original clip under ripple extracts.
+// Compare their timeline and source positions against Premiere, not just seq.end.
+function afTrackLayout(seq, ticks, cuts) {
+    var sets = [seq.videoTracks, seq.audioTracks], layout = [];
+    function frame(t) { return Math.round(Number(t.ticks) / ticks); }
+    function piece(list, id, left, right, removed, offset) {
+        if (right <= left) return;
+        list.push([id, left - removed, right - removed, offset === null ? null : left + offset]);
+    }
+    for (var k = 0; k < sets.length; k++) {
+        for (var i = 0; i < sets[k].numTracks; i++) {
+            var clips = sets[k][i].clips, list = [], removed = 0, cursor = 0;
+            layout.push({name:(k ? "A" : "V") + (i+1), pieces:list});
+            for (var j = 0; j < clips.numItems; j++) {
+                var clip = clips[j], start = frame(clip.start), end = frame(clip.end);
+                var id = clip.projectItem ? String(clip.projectItem.nodeId) : "";
+                var src = frame(clip.inPoint);
+                var normal = frame(clip.outPoint)-src === end-start &&
+                    !(typeof clip.isSpeedReversed === "function" && clip.isSpeedReversed());
+                var offset = normal ? src-start : null;
+                while (cursor < cuts.length && cuts[cursor][1] <= start) {
+                    removed += cuts[cursor][1]-cuts[cursor][0];
+                    cursor++;
+                }
+                var shift = removed, left = start;
+                for (var r = cursor; r < cuts.length && cuts[r][0] < end; r++) {
+                    piece(list,id,left,cuts[r][0],shift,offset);
+                    left = cuts[r][1];
+                    shift += cuts[r][1]-cuts[r][0];
+                }
+                piece(list,id,left,end,shift,offset);
+            }
+        }
+    }
+    return layout;
+}
+
+function afVerifyLayout(expected, actual) {
+    if (expected.length !== actual.length) throw new Error("После резки изменилось число дорожек.");
+    var checked = 0, limited = 0;
+    for (var i=0; i<expected.length; i++) {
+        var track=expected[i], before=track.pieces, after=actual[i].pieces;
+        if (before.length !== after.length)
+            throw new Error(track.name + ": ожидалось клипов " + before.length + ", получено " + after.length);
+        for (var j=0; j<before.length; j++) {
+            var a=before[j], b=after[j];
+            if (a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2] ||
+                (a[3] !== null && a[3] !== b[3]))
+                throw new Error(track.name + ", клип " + (j+1) + ": ожидалось " +
+                    a.join("/") + ", получено " + b.join("/") + " (ID/начало/конец/вход).");
+            if (a[3] === null) limited++;
+            checked++;
+        }
+    }
+    return [checked,limited];
+}
+
 function afApplyFrames(runDir, wordPlan) {
     var targets = [];
     var seq = null;
@@ -176,6 +233,7 @@ function afApplyFrames(runDir, wordPlan) {
         }
         oldIn = seq.getInPoint();
         oldOut = seq.getOutPoint();
+        var predicted = wordPlan ? afTrackLayout(seq,ticks,cuts) : null;
         if (wordPlan) afWordRun = null;
         else afAutoRun = null;
         for (i = cuts.length - 1; i >= 0; i--) {
@@ -204,7 +262,11 @@ function afApplyFrames(runDir, wordPlan) {
             count++;
             pending = null;
         }
-        if (!wordPlan) afExportTimelineXML(seq, runDir + "/applied.xml");
+        if (wordPlan) {
+            var verification = afVerifyLayout(predicted,afTrackLayout(seq,ticks,[]));
+            return "OK:" + count + ":" + verification.join(":");
+        }
+        afExportTimelineXML(seq, runDir + "/applied.xml");
         return "OK:" + count;
     } catch (e) {
         var details = pending ? "Операция " + (count + 1) + ". " : "";
@@ -299,7 +361,7 @@ function autoFishCut(runDir, fps, token) {
             }
         }
 
-        return "OK:" + count + ":" + markersAdded;
+        return "OK:" + count + ":" + markersAdded + ":" + result.split(":").slice(2).join(":");
     } catch (e) {
         return "ERROR: " + e.toString();
     }

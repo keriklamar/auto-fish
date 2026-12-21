@@ -54,7 +54,7 @@
 
   // подстраховка: если ScriptPath не подхватил cut.jsx — грузим явно
   csi.evalScript(
-    '(typeof afSnapshotWord === "function") ? "ok" : $.evalFile(' +
+    '(typeof afVerifyLayout === "function") ? "ok" : $.evalFile(' +
       JSON.stringify(npath.join(EXT, "host", "cut.jsx").replace(/\\/g, "/")) +
       ")",
     function () {}
@@ -266,11 +266,7 @@
       .then(function () { return mods.parseDocx.parseDocxFile(docPath, st.fps); })
       .then(function (docxResult) {
         if (!docxResult.blocks.length) {
-          throw new Error(
-            "В доке не найдено ни одного таймкод-блока (формат «ЧЧ:ММ:СС:КК — ЧЧ:ММ:СС:КК» " +
-              "или «ММ:СС — ММ:СС»). Проверь, что это транскрипт-экспорт из Premiere, " +
-              "а не пустой/переформатированный файл."
-          );
+          throw new Error("Не найден текст сценария в Word.");
         }
         if (docPath !== st.docxPath || jsonPath !== st.jsonPath) throw new Error("Выбраны другие файлы. Повтори разбор.");
           var words = mods.parseTranscript.loadTranscriptFile(jsonPath);
@@ -314,7 +310,9 @@
   // ---------- рендер шага 2 ----------
   var STAT_LABELS = [
     ["n_blocks", "Реплик в JSON"],
-    ["matched", "Найдено в Word"],
+    ["matched", "Полностью сопоставлено"],
+    ["whole", "Целиком по соседним репликам"],
+    ["aligned", "Сверено по контексту (включая частичные)"],
     ["removed", "Красных слов к удалению"],
     ["kept", "Слов под защитой"],
     ["n_full_red", "Полностью красных"],
@@ -440,6 +438,8 @@
     if (!st.result) return;
     if (!st.hasSeq) { refreshCutBtn(); return; }
     if (!window.confirm(
+      (st.result.inferred.length ? "Будут удалены по контексту целиком (проверь текст):\n" +
+        st.result.inferred.join("\n") + "\n\n" : "") +
       "Найдено " + st.result.stats.matched + " из " + st.result.stats.n_blocks +
       " реплик. На проверку: " + st.result.flagged.length + ".\n" +
       "Активная секвенция «" + st.name + "». После перемещения материала нужен свежий JSON.\n" +
@@ -469,7 +469,11 @@
     csi.evalScript("autoFishCut(" + arg + ", " + st.fps + ", " + JSON.stringify(st.token) + ")", function (res) {
       if (res && res.indexOf("OK:") === 0) {
         var p = res.split(":");
-        setStatus(status2, "Готово. Вырезано диапазонов: " + p[1] + ", маркеров: " + p[2] + ". Проверь таймлайн.", "ok");
+        var review = st.result.flagged.length;
+        var limited = Number(p[4]);
+        setStatus(status2, "Стыки проверены. Клипов: " + p[3] + ". Вырезов: " + p[1] +
+          ". Маркеров: " + p[2] + "." + (limited ? " Только позиции на линейке: " + limited + "." : "") +
+          (review ? " Проверь спорные места по тексту: " + review + "." : " Расхождений с планом нет."), review || limited ? "" : "ok");
         btn.disabled = false;
         btn.textContent = "В начало";
         btn.onclick = function () {
@@ -478,7 +482,7 @@
           goStep(1);
         };
       } else {
-        setStatus(status2, "Резка остановлена: " + res, "err");
+        setStatus(status2, "Ошибка резки или проверки: " + res, "err");
         btn.disabled = false;
         btn.textContent = "Порезать секвенцию";
       }

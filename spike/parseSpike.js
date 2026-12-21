@@ -57,3 +57,31 @@ if (process.argv[2]) {
       r.cuts.map(c=>c.map(x=>Math.round(x*25))));
   }).catch(e=>{console.error(e);process.exitCode=1;});
 }
+{
+  const {parseDocxParas}=require("../core/parseDocx");
+  const paragraphs=[["Начинаем беседу с семьёй",false],
+    ["Я приехала с мамой и со своим учителем",true],
+    ["Каллиграфия. Слушай, как маму зовут?",true],
+    ["Соня, расскажи, как всё началось",false]];
+  const script=parseDocxParas(paragraphs.map(([text,highlight])=>({text,runs:[{text,highlight}]})));
+  const transcript=[seg(paragraphs[0][0],100),seg("Я приехала с мамой из со своим учителем",101),
+    seg("Каллиграфии. Слушай, как маму зовут?",102),seg(paragraphs[3][0],103)];
+  assert.deepEqual(run(script.blocks,transcript).cuts,[[101,103]]);
+  const inserted=seg("Лишний материал вне сценария для ручной проверки",102);
+  const expanded=run(script.blocks,[transcript[0],seg(paragraphs[1][0],101),inserted,
+    seg(paragraphs[2][0],103),seg(paragraphs[3][0],104)]);
+  assert.deepEqual(expanded.cuts,[[101,102],[103,104]]);
+  assert(expanded.flagged.some(f=>f.start===102));
+  const split=run(script.blocks,[transcript[0],seg("Я приехала с мамой",101),
+    seg("и со своим учителем",102),seg(paragraphs[2][0],103),seg(paragraphs[3][0],104)]);
+  assert.deepEqual(split.cuts,[[101,104]]);
+}
+{
+  const a="Сегодня открываем нашу рубрику", z="А теперь переходим к следующей теме";
+  const middle="Вопросы из зала действительно так там детективы стоят недорого";
+  const full=[b(a),b("Несколько вопросов из зала",true),
+    b("действительно так там детективы и все остальное",true),b(z)];
+  const result=run(full,[seg(a,0),seg(middle,1),seg(z,2)]);
+  assert(result.stats.matched>=2);
+  assert.deepEqual(run([b(a),b(z)],[seg(a,0),seg(middle,1),seg(z,2)]).cuts,[]);
+}

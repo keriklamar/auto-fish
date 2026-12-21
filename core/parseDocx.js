@@ -119,6 +119,8 @@ function parseDocxParas(paras, fps = 25) {
   const n = paras.length;
 
   // режим таймкода определяем один раз по всему документу
+  paras = paras.map(p => /^[a-zA-Z](?=\d\d:\d\d:\d\d:\d\d\s*[-–—])/.test(p.text)
+    ? Object.assign({},p,{text:p.text.slice(1)}) : p);
   const mode = detectTcMode(paras.map((p) => p.text));
 
   while (i < n) {
@@ -166,6 +168,17 @@ function parseDocxParas(paras, fps = 25) {
     }
   }
 
+  // A plain Word script may have no headers. Paragraph order is used only
+  // for finding context, all real times still come from the current JSON.
+  if (!blocks.length) {
+    for (const para of paras) {
+      if (!para.text.trim() || isSpeakerLine(para.text)) continue;
+      const words = [];
+      for (const run of para.runs)
+        for (const w of splitWords(run.text)) words.push([w, run.highlight]);
+      if (words.length) blocks.push({start:0,end:0,speaker:null,words});
+    }
+  }
   return { blocks, notes };
 }
 
