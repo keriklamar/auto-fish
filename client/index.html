@@ -30,6 +30,7 @@
       <input type="file" id="file-docx" accept=".docx" hidden />
       <input type="file" id="file-json" accept=".json" hidden />
 
+      <p class="muted">2.2 · Удаляется только красное выделение Word. После переноса или сдвига выгрузи новый JSON текущей секвенции.</p>
       <p id="seq-line" class="muted"></p>
       <div id="status" class="status"></div>
       <button class="btn primary big" id="btn-parse" disabled>Разобрать</button>
@@ -60,7 +61,7 @@
       <div class="acc" data-key="flagged">
         <button class="acc-head"><span class="ac-title">⚠ Не вырезано — проверь</span><b class="ac-cnt">0</b></button>
         <div class="acc-body" hidden>
-          <p class="acc-desc">Куски, помеченные на удаление, но программа не смогла точно определить их границы по словам. НЕ вырезаны — стоит маркер, поправь вручную.</p>
+          <p class="acc-desc">Неоднозначные реплики и границы слов. Отметь места для маркеров.</p>
           <label class="bulk"><input type="checkbox" id="bulk-flagged" checked /> ставить все маркеры</label>
           <div class="rows" id="rows-flagged"></div>
         </div>

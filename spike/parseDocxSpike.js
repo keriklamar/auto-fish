@@ -33,6 +33,14 @@ function round3(x) {
 
   const ref = JSON.parse(fs.readFileSync(refPath, "utf-8"));
   const rb = ref.blocks;
+  // The original Python fixture counted every highlight colour. These
+  // non-red Word runs must now survive, all other fields stay identical.
+  if (path.basename(docxPath) === "sample.docx") {
+    for (const [b,start,end] of [[138,0,3],[206,5,6],[207,2,2],[326,0,9],[327,0,7],
+      [328,0,1],[338,0,3],[340,3,10],[387,7,13],[421,18,19],[526,2,6],[526,14,20],[526,32,35]]) {
+      for(let j=start;j<=end;j++) rb[b].words[j][1]=false;
+    }
+  }
   const rWords = rb.reduce((a, b) => a + b.words.length, 0);
   const rMarked = rb.reduce(
     (a, b) => a + b.words.filter((w) => w[1]).length,
@@ -102,7 +110,7 @@ function round3(x) {
   );
   if (mismatches === 0 && noteMiss === 0 && blocks.length === rb.length && notes.length === ref.notes.length) {
     console.log("✅ ПОЛНОЕ СОВПАДЕНИЕ");
-  }
+  } else process.exitCode = 1;
 })().catch((e) => {
   console.error(e);
   process.exit(1);

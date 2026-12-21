@@ -151,3 +151,18 @@ for (const change of [
   assert.equal(f.host.afApplyAutoRuba(f.runDir), "OK:1");
 }
 console.log("AutoDD Host: reverse extraction, synchronization check, stop conditions and track restoration passed (mock).");
+{
+  const f = fixture();
+  f.host.afReadJSON = path => path.endsWith("af_cuts.json") ? [[0.4,0.6],[2,2.4]] : [];
+  assert.equal(JSON.parse(f.host.afSnapshotWord("one")).duration,4);
+  f.seq.sequenceID = "different";
+  assert.match(f.host.autoFishCut(f.runDir,25,"one"),/^ERROR:/);
+  assert.equal(f.extracts.length,0);
+  f.host.afSnapshotWord("two");
+  assert.match(f.host.autoFishCut(f.runDir,25,"one"),/^ERROR:/);
+  assert.equal(f.host.autoFishCut(f.runDir,25,"two"),"OK:2:0");
+  assert.deepEqual(f.extracts,[[50,60],[10,15]]);
+  assert.equal(f.video.isTargeted(),false);
+  assert.equal(f.audio.isTargeted(),true);
+  assert.match(f.host.autoFishCut(f.runDir,25,"two"),/^ERROR:/);
+}

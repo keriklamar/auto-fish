@@ -5,7 +5,7 @@
 ; ============================================================================
 
 #define MyAppName "Auto Fish"
-#define MyAppVersion "2.1.0"
+#define MyAppVersion "2.2.0"
 #define MyAppPublisher "Kirill Fomenok"
 #define MyAppURL "https://github.com/keriklamar/auto-fish"
 
@@ -34,11 +34,7 @@ InfoAfterFile=after_install.txt
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
-[InstallDelete]
-; чистая переустановка + снос старой панели-моста эпохи PyQt
-Type: filesandordirs; Name: "{app}"
-Type: filesandordirs; Name: "{userappdata}\Adobe\CEP\extensions\auto_fish_bridge"
-
+; Keep local models and analysis history during upgrades.
 [Files]
 Source: "staging\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 

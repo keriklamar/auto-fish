@@ -54,7 +54,7 @@
 
   // подстраховка: если ScriptPath не подхватил cut.jsx — грузим явно
   csi.evalScript(
-    '(typeof autoFishCut === "function") ? "ok" : $.evalFile(' +
+    '(typeof afSnapshotWord === "function") ? "ok" : $.evalFile(' +
       JSON.stringify(npath.join(EXT, "host", "cut.jsx").replace(/\\/g, "/")) +
       ")",
     function () {}
@@ -246,8 +246,24 @@
     btn.textContent = "Разбираю…";
     setStatus(status1, "");
 
-    Promise.resolve()
-      .then(function () { return mods.parseDocx.parseDocxFile(st.docxPath, st.fps); })
+    var docPath = st.docxPath, jsonPath = st.jsonPath;
+    st.result = null;
+    st.token = String(Date.now()) + "-" + String(Math.random());
+    new Promise(function (resolve, reject) {
+      csi.evalScript("afSnapshotWord(" + JSON.stringify(st.token) + ")", function (raw) {
+        try {
+          var info = JSON.parse(raw);
+          st.hasSeq = !!info.hasSeq;
+          if (!st.hasSeq || !(info.duration > 0)) throw new Error(info.error || "Открой секвенцию с материалом.");
+          st.fps = clampFps(info.fps);
+          st.duration = info.duration;
+          st.name = info.name;
+          $("seq-line").textContent = "Секвенция: " + info.name + " · " + st.fps.toFixed(2) + " fps";
+          resolve();
+        } catch (e) { reject(e); }
+      });
+    })
+      .then(function () { return mods.parseDocx.parseDocxFile(docPath, st.fps); })
       .then(function (docxResult) {
         if (!docxResult.blocks.length) {
           throw new Error(
@@ -256,7 +272,10 @@
               "а не пустой/переформатированный файл."
           );
         }
-        var words = mods.parseTranscript.loadTranscriptFile(st.jsonPath);
+        if (docPath !== st.docxPath || jsonPath !== st.jsonPath) throw new Error("Выбраны другие файлы. Повтори разбор.");
+          var words = mods.parseTranscript.loadTranscriptFile(jsonPath);
+          if (words.some(function (w) { return w.end > st.duration + 1 / st.fps; }))
+            throw new Error("Слова выходят за конец линейки. Выгрузи свежий JSON активной секвенции.");
         st.result = mods.analyze.runParse(docxResult, words, { fps: st.fps });
         renderStep2(st.result);
         goStep(2);
@@ -294,10 +313,13 @@
 
   // ---------- рендер шага 2 ----------
   var STAT_LABELS = [
-    ["n_blocks", "Блоков (реплик)"],
+    ["n_blocks", "Реплик в JSON"],
+    ["matched", "Найдено в Word"],
+    ["removed", "Красных слов к удалению"],
+    ["kept", "Слов под защитой"],
     ["n_full_red", "Полностью красных"],
-    ["n_partial_matched", "Частично красных — сматчено"],
-    ["n_partial_failed", "Частично красных — НЕ сматчено"],
+    ["n_partial_matched", "С красными фрагментами"],
+    ["n_partial_failed", "На проверку"],
     ["n_final_cuts", "Итоговых диапазонов реза"],
     ["total_cut_seconds", "Суммарно вырежется"],
   ];
@@ -319,7 +341,9 @@
     renderRows("notes", r.standalone_notes, false);
     renderRows("ann", r.annotations, false);
 
-    setStatus(status2, "");
+    setStatus(status2, st.name + " · найдено " + r.stats.matched + " из " + r.stats.n_blocks +
+      " реплик. " + (r.cuts.length ? "К удалению слов: " + r.stats.removed : "Нет подтверждённых вырезов.") +
+      " На проверку: " + r.flagged.length + ".");
     var btn = $("btn-cut");
     btn.textContent = "Порезать секвенцию";
     btn.onclick = doCut;
@@ -339,7 +363,7 @@
       btn.title = "Нет активной секвенции";
       if (!$("status2").textContent) setStatus($("status2"), "Открой секвенцию в Premiere и переоткрой панель.", "err");
     } else if (st.result) {
-      btn.disabled = false;
+      btn.disabled = !st.result.cuts.length;
       btn.title = "";
     }
   }
@@ -416,7 +440,9 @@
     if (!st.result) return;
     if (!st.hasSeq) { refreshCutBtn(); return; }
     if (!window.confirm(
-      "Секвенция должна быть в ИСХОДНОМ, ещё не порезанном виде.\n" +
+      "Найдено " + st.result.stats.matched + " из " + st.result.stats.n_blocks +
+      " реплик. На проверку: " + st.result.flagged.length + ".\n" +
+      "Активная секвенция «" + st.name + "». После перемещения материала нужен свежий JSON.\n" +
       "Резка не отменяется одной Ctrl+Z (много шагов) — если не уверен, сделай дубль секвенции.\n\nПорезать сейчас?"
     )) return;
 
@@ -440,7 +466,7 @@
     }
 
     var arg = JSON.stringify(RUN_DIR.replace(/\\/g, "/"));
-    csi.evalScript("autoFishCut(" + arg + ", " + st.fps + ")", function (res) {
+    csi.evalScript("autoFishCut(" + arg + ", " + st.fps + ", " + JSON.stringify(st.token) + ")", function (res) {
       if (res && res.indexOf("OK:") === 0) {
         var p = res.split(":");
         setStatus(status2, "Готово. Вырезано диапазонов: " + p[1] + ", маркеров: " + p[2] + ". Проверь таймлайн.", "ok");
@@ -452,7 +478,7 @@
           goStep(1);
         };
       } else {
-        setStatus(status2, "Резка не выполнена: " + res, "err");
+        setStatus(status2, "Резка остановлена: " + res, "err");
         btn.disabled = false;
         btn.textContent = "Порезать секвенцию";
       }

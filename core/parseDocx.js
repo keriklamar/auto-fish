@@ -4,7 +4,7 @@
 // Соответствие python-docx:
 //   paragraph.text = конкатенация текста всех runs (+ hyperlink-текст)
 //   paragraph.runs = только прямые w:r (внутри w:hyperlink НЕ считаются)
-//   run.font.highlight_color is not None  <=>  есть <w:highlight> с val != "none"
+// Только явный красный маркер Word означает удаление.
 
 const fs = require("fs");
 const JSZip = require("jszip");
@@ -46,8 +46,7 @@ function runHighlighted(rChildren) {
     for (const pr of child["w:rPr"]) {
       if (tagName(pr) !== "w:highlight") continue;
       const val = (pr[":@"] || {})["@_w:val"];
-      if (val === undefined) return true;
-      return val !== "none";
+        return val === "red";
     }
   }
   return false;

@@ -11,10 +11,11 @@ function wordsFromData(data) {
     );
   }
   const words = [];
-  for (const seg of data.segments) {
+  for (const [segment, seg] of data.segments.entries()) {
     if (!seg || !Array.isArray(seg.words)) continue;
     for (const w of seg.words) {
       words.push({
+        segment, segmentStart: seg.start, segmentEnd: seg.start + seg.duration,
         start: w.start,
         end: w.start + w.duration,
         text: w.text,

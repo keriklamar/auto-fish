@@ -1,18 +1,8 @@
-// analyze.js — порт ядра core/parser.py:
-//   find_annotations, find_red_spans, map_idx, resolve_partial_block,
-//   merge_close_cuts, run_parse.
+"use strict";
 
-const { SequenceMatcher } = require("./difflib");
-const { snapToFrame, secToTc } = require("./timecode");
-const { isMarker, norm, blockFullText } = require("./parseDocx");
-
-const DEFAULTS = {
-  fps: 25,
-  gapMergeFrames: 5,
-  matchWindowMargin: 3.0,
-};
-
-// ---- 3. заметки внутри блока (ЗАГЛАВНЫЕ слова) ----
+const { diffArrays } = require("diff");
+const { secToTc } = require("./timecode");
+const { norm, isMarker } = require("./parseDocx");
 
 function findAnnotations(block) {
   const words = block.words;
@@ -39,195 +29,209 @@ function findAnnotations(block) {
   return out;
 }
 
-// ---- 4. fuzzy-сопоставление частично-красных блоков ----
 
-function findRedSpans(cleanWords) {
-  const spans = [];
-  let start = null;
-  for (let i = 0; i < cleanWords.length; i++) {
-    const red = cleanWords[i][1];
-    if (red && start === null) {
-      start = i;
-    } else if (!red && start !== null) {
-      spans.push([start, i - 1]);
-      start = null;
-    }
+function key(s) { return norm(s).replace(/ё/g, "е"); }
+
+// A Word run can end inside a spoken word. Keep one colour per character.
+function source(block, index, omitNotes) {
+  let text = "", colors = "";
+  for (const [raw, red] of block.words) {
+    if (omitNotes && isMarker(raw)) continue;
+    const token = key(raw);
+    text += token;
+    colors += (red ? "1" : "0").repeat(token.length);
   }
-  if (start !== null) spans.push([start, cleanWords.length - 1]);
-  return spans;
+  return { text, colors, index, block };
 }
 
-function mapIdx(docxIdx, matchingBlocks, direction = 0) {
-  for (const b of matchingBlocks) {
-    if (b.size === 0) continue;
-    if (b.a <= docxIdx && docxIdx < b.a + b.size) {
-      return b.b + (docxIdx - b.a);
-    }
+function segments(words) {
+  const groups = new Map();
+  for (const w of words) {
+    if (!key(w.text)) continue;
+    if (!Number.isFinite(w.start) || !Number.isFinite(w.end) || w.start < 0 || w.end <= w.start)
+      throw new Error("Проверь время слов в JSON.");
+    if (!groups.has(w.segment)) groups.set(w.segment, []);
+    groups.get(w.segment).push(w);
   }
-  if (direction !== 0) {
-    const candidates = [];
-    for (const b of matchingBlocks) {
-      if (b.size === 0) continue;
-      for (let off = 0; off < b.size; off++) {
-        candidates.push([b.a + off, b.b + off]);
+  return Array.from(groups.values(), list => {
+    const first = list[0], last = list[list.length - 1];
+    const start = Number.isFinite(first.segmentStart) ? Math.min(first.segmentStart, first.start) : first.start;
+    const end = Number.isFinite(last.segmentEnd) ? Math.max(last.segmentEnd, last.end) : last.end;
+    return { list, start, end, text: list.map(w => key(w.text)).join("") };
+  });
+}
+
+// Allow insertions made only in Word, between two uniquely aligned lines.
+// Require an unambiguous colour even when the inserted text repeats letters.
+function withoutInsertions(s, text) {
+  const limit = Math.min(24, Math.floor(text.length / 5));
+  if (s.text.length <= text.length || s.text.length - text.length > limit) return null;
+  const changes = diffArrays(s.text.split(""), text.split(""), {maxEditLength:limit});
+  if (!changes || changes.some(c => c.added)) return null;
+  let left = -1, right = s.text.length, colors = "";
+  const latest = [];
+  for (let k=text.length-1; k>=0; k--) {
+    right = s.text.lastIndexOf(text[k], right-1);
+    latest[k] = right;
+  }
+  for (let k=0; k<text.length; k++) {
+    left = s.text.indexOf(text[k], left+1);
+    for (let j=left; j<=latest[k]; j++)
+      if (s.text[j] === text[k] && s.colors[j] !== s.colors[left]) return null;
+    colors += s.colors[left];
+  }
+  return {index:s.index, block:s.block, colors};
+}
+
+// Never use Word timestamps for cutting. Resolve repeated lines by contiguous
+// neighbours on both sides. A tie with conflicting colours is a review item.
+function match(doc, lines) {
+  const index = new Map(), fallback = new Map();
+  function add(map, item) {
+    if (!item.text) return;
+    if (!map.has(item.text)) map.set(item.text, []);
+    map.get(item.text).push(item);
+  }
+  doc.forEach((s, i) => {
+    add(index, s);
+    if (s.block.words.some(w => isMarker(w[0]))) add(fallback, source(s.block, i, true));
+  });
+  const found = lines.map((line, i) => {
+    let choices = index.get(line.text) || fallback.get(line.text) || [];
+    if (!choices.length) return null;
+    // An isolated short reply may belong to another episode.
+    if (line.text.length < 10 && doc.length > 1 && !choices.some(s =>
+      [-1,1].some(d => lines[i+d] && doc[s.index+d] && lines[i+d].text === doc[s.index+d].text)))
+      return null;
+    if (choices.length > 1) {
+      for (let distance = 1; distance <= 8 && choices.length > 1; distance++) {
+        const adjacent = choices.filter(s => [-distance, distance].every(delta =>
+          !lines[i + delta] || (doc[s.index + delta] &&
+            doc[s.index + delta].text === lines[i + delta].text)));
+        if (!adjacent.length) break;
+        choices = adjacent;
       }
     }
-    candidates.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-    if (direction === -1) {
-      const prior = candidates.filter((c) => c[0] <= docxIdx);
-      if (prior.length) return prior[prior.length - 1][1];
-    } else {
-      const later = candidates.filter((c) => c[0] >= docxIdx);
-      if (later.length) return later[0][1];
-    }
-  }
-  return null;
+    const first = choices[0];
+    if (choices.some(s => s.colors !== first.colors)) return null;
+    return choices.length === 1 ? first : { colors: first.colors };
+  });
+  return found.map((m,i) => {
+    if (m || !found[i-1] || !found[i+1] ||
+        found[i-1].index + 2 !== found[i+1].index) return m;
+    return withoutInsertions(doc[found[i-1].index+1], lines[i].text);
+  });
 }
 
-function resolvePartialBlock(block, allJsonWords, margin) {
-  const cleanWords = block.words.filter((w) => !isMarker(w[0]));
-  const redSpans = findRedSpans(cleanWords);
-  if (redSpans.length === 0) return [];
-
-  const lo = block.start - margin;
-  const hi = block.end + margin;
-  const local = allJsonWords.filter((w) => lo <= w.start && w.start <= hi);
-  if (local.length === 0) {
-    return [{ cut: null, reason: "no_json_words_in_window", red_text: null }];
+function runParse(docx, words, opts = {}) {
+  const fps = opts.fps || 25;
+  if (!Number.isFinite(fps) || fps <= 0) throw new Error("Проверь частоту кадров.");
+  // Half-up rounding remains stable after an odd number of frames of shift.
+  const frame = t => Math.round(Math.round(t * fps * 1e7) / 1e7);
+  const doc = docx.blocks.map((b, i) => source(b, i, false));
+  const lines = segments(words);
+  const matches = match(doc, lines);
+  const flagged = [], annotations = [], standalone_notes = [], tokens = [];
+  const notes = new Map();
+  for (const note of docx.notes || []) {
+    if (!notes.has(note.start)) notes.set(note.start, []);
+    notes.get(note.start).push(note.text);
   }
-
-  const docxNorm = cleanWords.map((w) => norm(w[0]));
-  const jsonNorm = local.map((w) => norm(w.text));
-  const sm = new SequenceMatcher(docxNorm, jsonNorm);
-  const matchingBlocks = sm.getMatchingBlocks();
-
-  const results = [];
-  for (const [sIdx, eIdx] of redSpans) {
-    const jStart = mapIdx(sIdx, matchingBlocks, +1);
-    const jEnd = mapIdx(eIdx, matchingBlocks, -1);
-    const redParts = [];
-    for (let i = sIdx; i <= eIdx; i++) redParts.push(cleanWords[i][0]);
-    const redText = redParts.join(" ");
-    if (jStart === null || jEnd === null || jStart > jEnd) {
-      results.push({ cut: null, reason: "match_failed", red_text: redText });
-    } else {
-      results.push({
-        cut: [local[jStart].start, local[jEnd].end],
-        reason: "matched",
-        red_text: redText,
-      });
+  let full = 0, partial = 0, matched = 0;
+  function review(line, reason, start) {
+    flagged.push({ start: start == null ? line.start : start, end: line.end, red_text: reason,
+      block_tc: secToTc(line.start, fps) + " – " + secToTc(line.end, fps),
+      block_text: line.list.map(w => w.text).join(" "), speaker: "" });
+  }
+  lines.forEach((line, i) => {
+    const m = matches[i];
+    if (!m) review(line, "Нет однозначного совпадения с Word");
+    else matched++;
+    if (m && m.block) {
+      const shifted = Object.assign({}, m.block, {start: line.start, end: line.end});
+      annotations.push(...findAnnotations(shifted));
+      for (const text of notes.get(m.block.end) || []) standalone_notes.push({start: line.end, text});
     }
+    let pos = 0;
+    const allRed = m && !m.colors.includes("0");
+    if (allRed) full++;
+    else if (m && m.colors.includes("1")) partial++;
+    line.list.forEach((word, k) => {
+      const size = key(word.text).length;
+      const paint = m ? m.colors.slice(pos, pos + size) : "";
+      pos += size;
+      const mixed = paint.includes("1") && paint.includes("0");
+      if (mixed) review(line, "Часть слова выделена красным: " + word.text, word.start);
+      const red = !!m && !mixed && paint.includes("1");
+      const a = frame(word.start), b = Math.max(a + 1, frame(word.end));
+      tokens.push({line, word, red, a, b,
+        left: allRed && !k ? Math.max(0, frame(line.start)) : a,
+        right: allRed && k === line.list.length - 1 ? Math.max(b, frame(line.end)) : b });
+    });
+  });
+  tokens.sort((a,b) => a.a - b.a);
+  // Only bridge pauses within a red phrase or very short joins. Unmatched
+  // words, even one-frame interjections, always interrupt a cut.
+  const ranges = [];
+  let previous;
+  for (const t of tokens) {
+    if (t.red) {
+      const last = ranges[ranges.length - 1];
+      if (previous && previous.red && (previous.line === t.line || t.left - last[1] < 5))
+        last[1] = Math.max(last[1], t.right);
+      else ranges.push([t.left, t.right]);
+    }
+    previous = t;
   }
-  return results;
+  // Subtract protected speech even if two speakers or segment tails overlap.
+  const protectedSpans = [];
+  for (const t of tokens) if (!t.red) {
+    const last = protectedSpans[protectedSpans.length - 1];
+    if (last && last[1] >= t.a) last[1] = Math.max(last[1], t.b);
+    else protectedSpans.push([t.a,t.b]);
+  }
+  const plan = [];
+  function append(a,b) {
+    if (b <= a) return;
+    const last = plan[plan.length - 1];
+    if (last && last[1] >= a) last[1] = Math.max(last[1], b);
+    else plan.push([a,b]);
+  }
+  let p = 0;
+  for (let [a,b] of ranges.sort((x,y) => x[0]-y[0])) {
+    while (p < protectedSpans.length && protectedSpans[p][1] <= a) p++;
+    for (let j=p; j<protectedSpans.length && protectedSpans[j][0]<b; j++) {
+      append(a,protectedSpans[j][0]);
+      a = Math.max(a,protectedSpans[j][1]);
+    }
+    append(a,b);
+  }
+  // Replay the final plan against word IDs. Comparing text alone would miss
+  // a substituted repeat of the same word.
+  const expected = [], actual = [];
+  let cursor = 0, removed = 0;
+  tokens.forEach((t, id) => {
+    while (plan[cursor] && plan[cursor][1] <= t.a) cursor++;
+    const cut = plan[cursor];
+    const touched = cut && cut[0] < t.b;
+    if (!t.red) expected.push(id);
+    if (!touched) actual.push(id);
+    else if (!t.red) throw new Error("Вырез задевает нужное слово: " + t.word.text);
+    if (t.red) {
+      if (!touched || cut[0] > t.a || cut[1] < t.b)
+        review(t.line, "Общий кадр с соседним словом: " + t.word.text, t.word.start);
+      else removed++;
+    }
+  });
+  const check = diffArrays(expected, actual, {maxEditLength: 0});
+  if (!check || check.some(c => c.added || c.removed))
+    throw new Error("Список оставшихся слов не совпал с разметкой.");
+  const cuts = plan.map(([a,b]) => [a/fps,b/fps]);
+  return {cuts, flagged, annotations, standalone_notes, stats: {
+    n_blocks: lines.length, matched, n_full_red: full, n_partial_matched: partial,
+    n_partial_failed: flagged.length, removed, kept: expected.length,
+    n_final_cuts: cuts.length, total_cut_seconds: plan.reduce((v,[a,b]) => v+b-a,0)/fps
+  }};
 }
 
-// ---- 5. сборка финального cut-листа ----
-
-function mergeCloseCuts(cuts, gapMergeSec) {
-  if (cuts.length === 0) return [];
-  const sorted = cuts.slice().sort((a, b) => a[0] - b[0]);
-  const merged = [[sorted[0][0], sorted[0][1]]];
-  for (let i = 1; i < sorted.length; i++) {
-    const [s, e] = sorted[i];
-    const last = merged[merged.length - 1];
-    if (s - last[1] < gapMergeSec) {
-      last[1] = Math.max(last[1], e);
-    } else {
-      merged.push([s, e]);
-    }
-  }
-  return merged;
-}
-
-// ---- 6. главная функция ----
-
-function runParse(docxResult, jsonWords, opts = {}) {
-  const cfg = { ...DEFAULTS, ...opts };
-  const blocks = docxResult.blocks;
-  const standaloneNotes = docxResult.notes;
-
-  const cuts = [];
-  const flagged = [];
-  const annotations = [];
-  let nFull = 0;
-  let nPartialOk = 0;
-  let nPartialFail = 0;
-  let nClean = 0;
-
-  for (const b of blocks) {
-    for (const a of findAnnotations(b)) annotations.push(a);
-  }
-
-  for (const b of blocks) {
-    const cleanWords = b.words.filter((w) => !isMarker(w[0]));
-    if (cleanWords.length === 0) continue;
-    const allRed = cleanWords.every((w) => w[1]);
-    const anyRed = cleanWords.some((w) => w[1]);
-
-    if (allRed) {
-      cuts.push([b.start, b.end]);
-      nFull++;
-    } else if (anyRed) {
-      const results = resolvePartialBlock(b, jsonWords, cfg.matchWindowMargin);
-      for (const r of results) {
-        if (r.cut !== null) {
-          cuts.push(r.cut);
-          nPartialOk++;
-        } else {
-          nPartialFail++;
-          flagged.push({
-            start: b.start,
-            end: b.end,
-            red_text: r.red_text || "?",
-            speaker: b.speaker || "",
-            block_text: blockFullText(b),
-            block_tc: `${secToTc(b.start, cfg.fps)} - ${secToTc(b.end, cfg.fps)}`,
-          });
-        }
-      }
-    } else {
-      nClean++;
-    }
-  }
-
-  const gapMergeSec = cfg.gapMergeFrames / cfg.fps;
-  let merged = mergeCloseCuts(cuts, gapMergeSec);
-  merged = merged.map(([s, e]) => [
-    snapToFrame(s, cfg.fps),
-    snapToFrame(e, cfg.fps),
-  ]);
-  merged = mergeCloseCuts(merged, gapMergeSec);
-
-  const totalDur = merged.reduce((acc, [s, e]) => acc + (e - s), 0);
-
-  const stats = {
-    n_blocks: blocks.length,
-    n_full_red: nFull,
-    n_partial_matched: nPartialOk,
-    n_partial_failed: nPartialFail,
-    n_clean: nClean,
-    n_raw_cuts: cuts.length,
-    n_final_cuts: merged.length,
-    total_cut_seconds: totalDur,
-    n_annotations: annotations.length,
-    n_standalone_notes: standaloneNotes.length,
-  };
-
-  return {
-    cuts: merged,
-    flagged,
-    annotations,
-    standalone_notes: standaloneNotes,
-    stats,
-  };
-}
-
-module.exports = {
-  DEFAULTS,
-  findAnnotations,
-  findRedSpans,
-  mapIdx,
-  resolvePartialBlock,
-  mergeCloseCuts,
-  runParse,
-};
+module.exports = {runParse, findAnnotations};

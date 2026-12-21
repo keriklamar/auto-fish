@@ -45,8 +45,17 @@ function afClip(s, max) {
     return s.length > max ? s.substr(0, max - 1) + "…" : s;
 }
 
-// AutoDD works on a snapshot of the active timeline captured immediately
-// before analysis. The Word workflow continues to use its original cut list.
+// Independent snapshots prevent cross-applying the two kinds of plan.
+var afWordRun = null;
+function afSnapshotWord(token) {
+    afWordRun = null;
+    try {
+        var seq = app.project.activeSequence;
+        if (!seq) return '{"hasSeq":false}';
+        afWordRun = {token:token, signature:afTimelineSignature(seq)};
+        return afSeqInfo().slice(0,-1) + ',"duration":' + Number(seq.end)/254016000000 + '}';
+    } catch (e) { return '{"hasSeq":false,"error":' + toJSONString(String(e)) + '}'; }
+}
 var afAutoRun = null;
 
 function afTimelineSignature(seq) {
@@ -102,6 +111,10 @@ function afTrackApi(track, qeTrack, method) {
 }
 
 function afApplyAutoRuba(runDir) {
+    return afApplyFrames(runDir, null);
+}
+
+function afApplyFrames(runDir, wordPlan) {
     var targets = [];
     var seq = null;
     var oldIn = null;
@@ -111,10 +124,12 @@ function afApplyAutoRuba(runDir) {
     var attempted = false;
     try {
         seq = app.project.activeSequence;
-        if (!seq || !afAutoRun || afAutoRun.dir !== runDir || afAutoRun.signature !== afTimelineSignature(seq)) {
+        var snapshot = wordPlan ? afWordRun : afAutoRun;
+        if (!seq || !snapshot || (wordPlan ? snapshot.token !== wordPlan.token : snapshot.dir !== runDir) ||
+            snapshot.signature !== afTimelineSignature(seq)) {
             return "ERROR: секвенция изменилась после начала анализа. Запусти сборку заново.";
         }
-        var plan = afReadJSON(runDir + "/af_frame_cuts.json");
+        var plan = wordPlan || afReadJSON(runDir + "/af_frame_cuts.json");
         var ticks = Number(seq.timebase);
         var endFrame = Math.round(Number(seq.end) / ticks);
         if (!plan || !plan.cuts.length || !isFinite(endFrame) || Math.abs(plan.fps - 254016000000 / ticks) > 0.000001) {
@@ -161,7 +176,8 @@ function afApplyAutoRuba(runDir) {
         }
         oldIn = seq.getInPoint();
         oldOut = seq.getOutPoint();
-        afAutoRun = null;
+        if (wordPlan) afWordRun = null;
+        else afAutoRun = null;
         for (i = cuts.length - 1; i >= 0; i--) {
             pending = cuts[i];
             attempted = false;
@@ -188,14 +204,14 @@ function afApplyAutoRuba(runDir) {
             count++;
             pending = null;
         }
-        afExportTimelineXML(seq, runDir + "/applied.xml");
+        if (!wordPlan) afExportTimelineXML(seq, runDir + "/applied.xml");
         return "OK:" + count;
     } catch (e) {
         var details = pending ? "Операция " + (count + 1) + ". " : "";
         if (count || attempted) {
             details += "По длительности прошли " + count + " операций. " +
                 "Таймлайн мог измениться. Для повтора открой исходную копию. ";
-            try {
+            if (!wordPlan) try {
                 afExportTimelineXML(seq, runDir + "/partial.xml");
                 details += "Состояние линейки записано в partial.xml. ";
             } catch (snapshotError) {
@@ -227,7 +243,7 @@ function afApplyAutoRuba(runDir) {
 //   2) потом маркеры — на позициях, которые панель УЖЕ пересчитала
 //      (core/markers.js) под порезанную секвенцию.
 
-function autoFishCut(runDir, fps) {
+function autoFishCut(runDir, fps, token) {
     try {
         if (runDir.charAt(runDir.length - 1) !== "/" &&
             runDir.charAt(runDir.length - 1) !== "\\") {
@@ -236,23 +252,16 @@ function autoFishCut(runDir, fps) {
         var FPS = fps || 25;
         function snap(s) { return Math.round(s * FPS) / FPS; }
 
-        app.enableQE();
         var seq = app.project.activeSequence;
-        var qeSeq = qe.project.getActiveSequence();
-        if (!seq || !qeSeq) return "ERROR: нет активной секвенции";
-
-        // ---- 1. резка ----
         var cuts = afReadJSON(runDir + "af_cuts.json");
-        if (!cuts || cuts.length === 0) return "ERROR: cut-лист пуст или не найден";
-
-        cuts.sort(function (x, y) { return y[0] - x[0]; }); // с конца в начало
-        var count = 0;
+        if (!cuts || !cuts.length) return "ERROR: нет диапазонов для удаления";
+        var frames = [];
         for (var i = 0; i < cuts.length; i++) {
-            seq.setInPoint(snap(cuts[i][0]));
-            seq.setOutPoint(snap(cuts[i][1]));
-            qeSeq.extract();
-            count++;
+            frames.push([Math.round(cuts[i][0] * FPS), Math.round(cuts[i][1] * FPS)]);
         }
+        var result = afApplyFrames(runDir, {token:token, fps:FPS, cuts:frames});
+        if (result.indexOf("OK:") !== 0) return result;
+        var count = frames.length;
 
         // ---- 2. маркеры (позиции уже под порезанную секвенцию) ----
         var markersAdded = 0;

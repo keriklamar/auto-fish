@@ -1,89 +1,59 @@
-// parseSpike.js — сверка JS-ядра (runParse) с зафиксированным эталоном.
-// Эталон снят при доказанном байт-в-байт паритете с исходным Python-ядром.
-// usage: node parseSpike.js [docx] [json] [ref_runParse.json]  (по умолчанию — sample.*)
-
-const fs = require("fs");
-const path = require("path");
-const { parseDocxFile } = require("../core/parseDocx");
-const { loadTranscriptFile } = require("../core/parseTranscript");
+// Run against synthetic inputs and, optionally, a real Word/JSON pair:
+// node spike/parseSpike.js script.docx sequence.json
+const assert = require("node:assert/strict");
+const { wordsFromData, loadTranscriptFile } = require("../core/parseTranscript");
+const { parseDocxFile, extractParagraphs } = require("../core/parseDocx");
 const { runParse } = require("../core/analyze");
 
-const FIX = path.join(__dirname, "fixtures");
-const docxPath = process.argv[2] || path.join(FIX, "sample.docx");
-const jsonPath = process.argv[3] || path.join(FIX, "sample.json");
-const refPath = process.argv[4] || path.join(FIX, "ref_runParse.json");
-
-function r3(x) {
-  return Math.round(x * 1000) / 1000;
+const b = (s,red=false) => ({start:100,end:102,words:[[s,red]]});
+const seg = (s,start) => ({start,duration:1,words:[{text:s,start,duration:1}]});
+function run(blocks,segments) {
+  return runParse({blocks}, wordsFromData({segments}));
 }
-
-function cmpArr(name, a, b, fmt) {
-  if (a.length !== b.length) {
-    console.log(`  ${name}: длина JS ${a.length} ≠ PY ${b.length}`);
-  }
-  let miss = 0;
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) {
-    const sa = JSON.stringify(fmt(a[i]));
-    const sb = JSON.stringify(fmt(b[i]));
-    if (sa !== sb) {
-      miss++;
-      if (miss <= 8) console.log(`  ${name}[${i}]:\n    JS ${sa}\n    PY ${sb}`);
+const intro = "Встречайте следующего гостя";
+const question = "Расскажи о каллиграфии";
+const red = "Вырезать весь ответ";
+const doc = [b("Другой эпизод",true),b(intro),b(red,true),b(question)];
+for (const shift of [0,63,6540]) {
+  const r = run(doc,[seg(question,shift),seg(red,shift+1),seg(intro,shift+2)]);
+  assert.deepEqual(r.cuts,[[shift+1,shift+2]]);
+  assert.equal(r.stats.kept,2);
+}
+assert.deepEqual(run(doc,[seg("Случайная строка",100)]).cuts,[]);
+assert.deepEqual(run([b("Да",true),b("Да")],[seg("Да",1)]).cuts,[]);
+assert.deepEqual(run([b(intro),b("Да",true),b(question),b("Да")],
+  [seg(intro,3),seg("Да",4),seg(question,5)]).cuts,[[4,5]]);
+const typo=run([b(intro),b("Вырезаать весь ответ",true),b(question)],
+  [seg(intro,1),seg(red,2),seg(question,3)]);
+assert.deepEqual(typo.cuts,[[2,3]]);
+const mixed=run([ {start:0,end:1,words:[["Прош",true],["у",false]]} ],[seg("Прошу.",17)]);
+assert.equal(mixed.flagged.length,1);
+assert.deepEqual(mixed.cuts,[]);
+const list = ["Убрать","я","вычеркнуть"];
+const partial=run([{start:30,end:31,words:list.map((w,i)=>[w,i!==1])}],
+  [{start:1,duration:0.12,words:list.map((text,i)=>({text,start:1+i/25,duration:0.04}))}]);
+assert.deepEqual(partial.cuts,[[1,1.04],[1.08,1.12]]);
+for (const color of ["red","white","yellow","none","darkRed"]) {
+  const xml='<w:document><w:body><w:p><w:r><w:rPr><w:highlight w:val="'+color+'"/></w:rPr><w:t>Test</w:t></w:r></w:p></w:body></w:document>';
+  assert.equal(extractParagraphs(xml)[0].runs[0].highlight,color==="red");
+}
+const overlay = run([b(red,true), b(question)],[seg(red,5),seg(question,5.8)]);
+assert.deepEqual(overlay.cuts,[[5,5.8]]);
+assert.equal(overlay.flagged.length,1);
+console.log("Word / JSON: offsets, order, repeated lines, colours, mixed words, one-frame gaps and overlap OK");
+if (process.argv[2]) {
+  parseDocxFile(process.argv[2],25).then(d=>{
+    const words=loadTranscriptFile(process.argv[3]);
+    const r=runParse(d,words);
+    console.log(r.stats, r.flagged.slice(0,5).map(f=>f.red_text));
+    assert(r.stats.matched>0);
+    for(const [i,[start,end]] of r.cuts.entries()){
+      assert(start>=0 && start<end);
+      if(i)assert(start>r.cuts[i-1][1]);
     }
-  }
-  console.log(`  ${name}: расхождений ${miss}/${n}` + (miss === 0 && a.length === b.length ? "  ✅" : ""));
-  return miss === 0 && a.length === b.length;
+    const moved=words.map(w=>({...w,start:w.start+123,end:w.end+123,
+      segmentStart:w.segmentStart+123,segmentEnd:w.segmentEnd+123}));
+    assert.deepEqual(runParse(d,moved).cuts.map(c=>c.map(x=>Math.round(x*25)-3075)),
+      r.cuts.map(c=>c.map(x=>Math.round(x*25))));
+  }).catch(e=>{console.error(e);process.exitCode=1;});
 }
-
-(async () => {
-  const docxResult = await parseDocxFile(docxPath, 25);
-  const jsonWords = loadTranscriptFile(jsonPath);
-  const res = runParse(docxResult, jsonWords);
-  const ref = JSON.parse(fs.readFileSync(refPath, "utf-8"));
-
-  console.log("STATS JS:", JSON.stringify(res.stats));
-  console.log("STATS PY:", JSON.stringify(ref.stats));
-  const statsOk =
-    JSON.stringify({ ...res.stats, total_cut_seconds: r3(res.stats.total_cut_seconds) }) ===
-    JSON.stringify({ ...ref.stats, total_cut_seconds: r3(ref.stats.total_cut_seconds) });
-  console.log("stats:", statsOk ? "✅ совпадают" : "❌ РАЗЛИЧАЮТСЯ");
-
-  console.log("\ncuts:");
-  const cutsOk = cmpArr(
-    "cuts",
-    res.cuts,
-    ref.cuts,
-    (c) => [r3(c[0]), r3(c[1])]
-  );
-
-  console.log("\nflagged:");
-  const flOk = cmpArr("flagged", res.flagged, ref.flagged, (f) => ({
-    red_text: f.red_text,
-    speaker: f.speaker,
-    block_tc: f.block_tc,
-    block_text: f.block_text,
-  }));
-
-  console.log("\nannotations:");
-  const annOk = cmpArr("annotations", res.annotations, ref.annotations, (a) => ({
-    start: r3(a.start),
-    text: a.text,
-  }));
-
-  console.log("\nstandalone_notes:");
-  const ntOk = cmpArr(
-    "standalone_notes",
-    res.standalone_notes,
-    ref.standalone_notes,
-    (nt) => ({ start: r3(nt.start), text: nt.text })
-  );
-
-  console.log(
-    "\n=== ИТОГ:",
-    statsOk && cutsOk && flOk && annOk && ntOk ? "✅ ПОЛНЫЙ ПАРИТЕТ" : "❌ есть расхождения"
-  );
-  process.exit(statsOk && cutsOk && flOk && annOk && ntOk ? 0 : 1);
-})().catch((e) => {
-  console.error(e);
-  process.exit(2);
-});

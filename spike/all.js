@@ -10,7 +10,7 @@ const json = path.join(FIX, "sample.json");
 const jobs = [
   ["tcSpike.js", []],
   ["parseDocxSpike.js", [docx, path.join(FIX, "ref_parseDocx.json")]],
-  ["parseSpike.js", [docx, json, path.join(FIX, "ref_runParse.json")]],
+  ["parseSpike.js", [docx, json]],
   ["markersSpike.js", []],
   ["autoRubaHostSpike.js", []],
 ];
