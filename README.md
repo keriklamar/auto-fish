@@ -173,6 +173,8 @@ AutoDD и применяет кадровые вырезы к активной �
 - Сборка установщика: `installer/build.bat` (нужен Inno Setup 6) →
   `installer/dist/AutoFishSetup.exe`. Кладёт в архив только то, что реально едет
   в панель (`git archive` + `export-ignore` в `.gitattributes`).
+- Публикация релиза: отправка тега `v*` запускает Windows-сборку установщика и
+  прикрепляет `AutoFishSetup.exe` к GitHub Release.
 
 ## Лицензия
 

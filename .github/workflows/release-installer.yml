@@ -1,0 +1,46 @@
+name: Build installer release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup --no-progress --yes
+
+      - name: Prepare installer files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path installer/staging -Force | Out-Null
+          git archive --worktree-attributes --output=installer/source.tar HEAD
+          if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
+          tar -xf installer/source.tar -C installer/staging
+          if ($LASTEXITCODE -ne 0) { throw "tar extraction failed" }
+          Remove-Item installer/source.tar
+
+      - name: Build AutoFishSetup.exe
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
+          & $compiler /Q installer/auto_fish.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+          if (!(Test-Path installer/dist/AutoFishSetup.exe)) { throw "Installer was not generated" }
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME installer/dist/AutoFishSetup.exe `
+            --title "Auto Fish $env:GITHUB_REF_NAME" --generate-notes
