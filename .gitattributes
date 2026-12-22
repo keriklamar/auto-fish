@@ -13,3 +13,4 @@ node_modules/** -text
 # не попадает в дистрибутив панели (git archive для installer/build.bat)
 /spike export-ignore
 /installer export-ignore
+/.github export-ignore
