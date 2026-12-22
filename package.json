@@ -1,6 +1,6 @@
 {
   "name": "auto-fish",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "private": true,
   "description": "Auto Fish — CEP-панель для Premiere Pro: авторезка секвенции по красной разметке транскрипта в .docx",
   "license": "MIT",

@@ -5,7 +5,7 @@
 ; ============================================================================
 
 #define MyAppName "Auto Fish"
-#define MyAppVersion "2.1.2"
+#define MyAppVersion "2.1.3"
 #define MyAppPublisher "Kirill Fomenok"
 #define MyAppURL "https://github.com/keriklamar/auto-fish"
 
