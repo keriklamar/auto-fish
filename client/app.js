@@ -151,6 +151,11 @@
       setStatus(autoStatus, "AutoDD не установлен. Запусти обновление Auto Fish.", "err");
       return;
     }
+    var modelRoot = autoRuba.installedModels(EXT);
+    if (!modelRoot) {
+      setStatus(autoStatus, "Модели AutoDD не найдены. Запусти «Set up AutoDD» и дождись завершения настройки.", "err");
+      return;
+    }
     var selectedJson = autoJson;
     var runDir;
     try {
@@ -188,7 +193,7 @@
     callAutoHost("afExportAutoSource", runDir).then(function (duration) {
       autoRuba.checkTranscriptCoverage(selectedJson, Number(duration));
       setStage("search", "Ищу дубли");
-      return autoRuba.run({ engine: engine, json: selectedJson, xml: npath.join(runDir, "source.xml"),
+      return autoRuba.run({ engine: engine, extension: EXT, json: selectedJson, xml: npath.join(runDir, "source.xml"),
                             output: npath.join(runDir, "Result") });
     }).then(function (built) {
       result = built;

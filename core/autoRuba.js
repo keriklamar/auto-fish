@@ -5,17 +5,34 @@ var path = require("path");
 var spawn = require("child_process").spawn;
 var execFile = require("child_process").execFile;
 
-function installedEngine(extension) {
-  var candidates = [path.join(extension, "autodd", "run_autodd.py")];
+function engineRoots(extension) {
+  var roots = [path.join(extension, "autodd")];
   if (process.env.LOCALAPPDATA) {
-    candidates.push(path.join(process.env.LOCALAPPDATA, "AutoFish", "AutoDD", "run_autodd.py"));
+    roots.push(path.join(process.env.LOCALAPPDATA, "AutoFish", "AutoDD"));
   }
   if (process.env.USERPROFILE) {
-    candidates.push(path.join(process.env.USERPROFILE, "Documents", "AutoDD-Ruba", "AutoDD-JSON-XML", "run_autodd.py"));
+    roots.push(path.join(process.env.USERPROFILE, "Documents", "AutoDD-Ruba", "AutoDD-JSON-XML"));
   }
+  return roots;
+}
+
+function installedEngine(extension) {
+  var roots = engineRoots(extension);
+  var bundled = path.join(roots[0], "run_autodd.py");
+  if (fs.existsSync(bundled)) return bundled;
+  var candidates = roots.slice(1).map(function (root) { return path.join(root, "run_autodd.py"); });
   return candidates.find(function (file) {
     return fs.existsSync(file) && fs.existsSync(path.join(path.dirname(file), "nli", "model.safetensors"));
   }) || candidates.find(function (file) { return fs.existsSync(file); }) || "";
+}
+
+function installedModels(extension, engine) {
+  var roots = engine ? [path.dirname(engine)] : [];
+  if (extension) roots = roots.concat(engineRoots(extension));
+  return roots.find(function (root) {
+    return fs.existsSync(path.join(root, "model.json")) &&
+      fs.existsSync(path.join(root, "nli", "model.safetensors"));
+  }) || "";
 }
 
 function writeFrameCuts(runDir, plan) {
@@ -57,6 +74,10 @@ function run(options) {
     if (path.basename(engine).toLowerCase() !== "run_autodd.py" || !fs.statSync(engine).isFile()) {
       throw new Error("Локальная установка AutoDD не найдена.");
     }
+    var modelRoot = installedModels(options.extension, engine);
+    if (!modelRoot) {
+      throw new Error("Не найдены локальные модели AutoDD. Запусти «Set up AutoDD» и дождись завершения настройки.");
+    }
 
     function launch(program, flags) {
       var output = options.output;
@@ -96,7 +117,8 @@ function run(options) {
         });
       }
       var planPath = path.join(output, "FramePlan.json");
-      stage([engine, options.json, options.xml, output, "--e5-auto-apply", "--track", "auto",
+      stage([engine, options.json, options.xml, output, "--model", path.join(modelRoot, "model.json"),
+             "--nli", path.join(modelRoot, "nli"), "--e5-auto-apply", "--track", "auto",
              "--check-coverage"]).then(function () {
         return stage([path.join(path.dirname(engine), "prepare_frame_plan.py"), options.xml,
                       path.join(output, "input-with-geometry.json"), path.join(output, "edits.json"), planPath]);
@@ -157,6 +179,7 @@ function verifyApplied(engine, result, before, after) {
   });
 }
 
-module.exports = { run: run, installedEngine: installedEngine, writeFrameCuts: writeFrameCuts,
+module.exports = { run: run, installedEngine: installedEngine, installedModels: installedModels,
+                   writeFrameCuts: writeFrameCuts,
                    checkTranscriptCoverage: checkTranscriptCoverage,
                    verifyApplied: verifyApplied };
