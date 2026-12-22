@@ -57,6 +57,16 @@ def read_sequence(path):
                 source = item.find("file")
                 url = urls.get(source.get("id")) if source is not None else None
                 if not url:
+                    nested = item.find("sequence")
+                    if nested is not None:
+                        sequence_id = nested.get("id")
+                        if not sequence_id:
+                            raise ValueError(
+                                f"{path.name}, {label}: nested sequence has no stable ID "
+                                f"for {item.get('id')}."
+                            )
+                        url = "nested-sequence:" + sequence_id
+                if not url:
                     raise ValueError(f"{path.name}, {label}: source URL missing for {item.get('id')}.")
                 a, b, i, j = (int(item.findtext(k)) for k in ("start", "end", "in", "out"))
                 if min(a, i) < 0 or b < a or j < i:
