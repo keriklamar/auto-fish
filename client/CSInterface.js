@@ -35,3 +35,17 @@ CSInterface.prototype.getSeqInfo = function (callback) {
     callback(info);
   });
 };
+
+// Клип-лист аудиодорожки для анализа громкости (trackIndex — 1-based).
+CSInterface.prototype.getTrackClips = function (trackIndex, callback) {
+  this.evalScript("afTrackClips(" + trackIndex + ")", function (res) {
+    var info = { hasTrack: false, clips: [] };
+    try {
+      var parsed = JSON.parse(res);
+      if (parsed && typeof parsed === "object") info = Object.assign(info, parsed);
+    } catch (e) {
+      info.error = "Не удалось разобрать ответ Premiere: " + res;
+    }
+    callback(info);
+  });
+};

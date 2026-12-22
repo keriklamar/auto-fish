@@ -233,6 +233,7 @@ function autoFishCut(runDir, fps) {
             runDir.charAt(runDir.length - 1) !== "\\") {
             runDir += "/";
         }
+
         var FPS = fps || 25;
         function snap(s) { return Math.round(s * FPS) / FPS; }
 
@@ -292,6 +293,54 @@ function autoFishCut(runDir, fps) {
 
         return "OK:" + count + ":" + markersAdded;
     } catch (e) {
+        return "ERROR: " + e.toString();
+    }
+}
+
+var afPeakRun = null;
+
+function afTrackClips(trackIndex1based) {
+    try {
+        var seq = app.project.activeSequence;
+        if (!seq) return '{"hasTrack":false}';
+        afPeakRun = { sequenceID: seq.sequenceID, signature: afTimelineSignature(seq) };
+        var idx = Number(trackIndex1based) - 1;
+        if (idx < 0 || idx >= seq.audioTracks.numTracks) {
+            return '{"hasTrack":false,"error":' +
+                toJSONString("Нет аудиодорожки номер " + trackIndex1based) + "}";
+        }
+        var track = seq.audioTracks[idx];
+        var out = [];
+        for (var i = 0; i < track.clips.numItems; i++) {
+            var clip = track.clips[i];
+            var mediaPath = "";
+            try {
+                if (clip.projectItem) mediaPath = clip.projectItem.getMediaPath();
+            } catch (mediaPathError) {}
+            out.push(
+                '{"start":' + clip.start.seconds +
+                ',"end":' + clip.end.seconds +
+                ',"inPoint":' + clip.inPoint.seconds +
+                ',"mediaPath":' + toJSONString(mediaPath) + "}"
+            );
+        }
+        return '{"hasTrack":true,"clips":[' + out.join(",") + "]}";
+    } catch (e) {
+        return '{"hasTrack":false,"error":' + toJSONString(String(e)) + "}";
+    }
+}
+
+function afPeakCut(runDir, fps) {
+    try {
+        var seq = app.project.activeSequence;
+        if (!seq || !afPeakRun || seq.sequenceID !== afPeakRun.sequenceID ||
+            afTimelineSignature(seq) !== afPeakRun.signature) {
+            return "ERROR: секвенция изменилась после анализа. Найди пики заново.";
+        }
+        afPeakRun = null;
+        return autoFishCut(runDir, fps);
+    } catch (e) {
+        afPeakRun = null;
         return "ERROR: " + e.toString();
     }
 }
