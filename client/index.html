@@ -10,6 +10,8 @@
     <span class="step active" data-step="1">1 · Файлы</span>
     <span class="sep">→</span>
     <span class="step" data-step="2">2 · Проверка</span>
+    <span class="sep">→</span>
+    <span class="step" data-step="3">3 · Пики</span>
   </div>
 
   <main>
@@ -51,6 +53,39 @@
           <button class="btn primary big" id="btn-ruba" disabled>Найти и вырезать дубли</button>
         </div>
       </details>
+
+      <p class="dz-hint">или</p>
+      <button class="btn big" id="btn-goto-peaks">🎙 Резать по пикам громкости дорожки</button>
+    </section>
+
+    <!-- ============ РЕЗКА ПО ПИКАМ ============ -->
+    <section id="step3" class="step-view" hidden>
+      <button class="btn ghost" id="btn-back3">‹ Назад</button>
+      <p class="acc-desc">Показывает громкость выбранной аудиодорожки и позволяет вырезать участки выше заданного порога. Нужен ffmpeg.</p>
+      <label class="pick" style="gap:8px">
+        Номер аудиодорожки:
+        <input type="number" id="peak-track" value="4" min="1" max="99" style="width:60px" />
+      </label>
+      <button class="btn primary big" id="btn-peak-find">Найти пики</button>
+      <div id="status3" class="status"></div>
+      <div id="peak-threshold-block" hidden>
+        <p class="dz-hint">Перетащи линию порога на графике или введи число. Всё громче линии будет предложено вырезать.</p>
+        <canvas id="peak-waveform" height="140"></canvas>
+        <label class="pick" style="gap:8px">
+          Порог громкости (например, 35 = −35 дБ):
+          <input type="number" id="peak-threshold" step="1" style="width:70px" />
+          дБ
+        </label>
+        <label class="pick" style="gap:8px">
+          Склеивать пики, если между ними не больше (сек):
+          <input type="number" id="peak-leftpad" step="0.1" min="0" style="width:60px" value="1" />
+        </label>
+        <p class="dz-hint">К найденным участкам добавляется хвост около ⅓ секунды. Сними галочки с диапазонов, которые нужно оставить.</p>
+        <p id="peak-stats" class="muted"></p>
+      </div>
+      <div id="peak-summary" class="muted" hidden></div>
+      <div class="rows" id="rows-peaks"></div>
+      <button class="btn primary big" id="btn-peak-cut" hidden>Порезать по пикам</button>
     </section>
 
     <!-- ============ ШАГ 2 ============ -->
