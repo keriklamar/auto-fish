@@ -4,8 +4,51 @@
   <meta charset="UTF-8" />
   <title>Auto Fish</title>
   <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./dd.css" />
 </head>
 <body>
+  <nav id="fish-tabs" aria-label="Режим">
+    <button id="fish-tab" aria-pressed="true">Auto Fish</button>
+    <button id="dd-tab" aria-pressed="false">Сборщик DD</button>
+  </nav>
+  <section id="dd" hidden>
+    <div class="dd-tools">
+      <label class="dd-search">
+        <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+        <input type="search" id="dd-search" aria-label="Поиск" placeholder="Программа или дело">
+      </label>
+      <button id="dd-refresh" title="Обновить из таблицы" aria-label="Обновить">
+        <svg viewBox="0 0 24 24"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/></svg>
+      </button>
+      <button id="dd-options" title="Настройки" aria-label="Настройки" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+      </button>
+    </div>
+    <div id="dd-settings" hidden>
+      <label>Съёмочные дни<button id="dd-root"></button></label>
+      <label>Болванка<button id="dd-template"></button></label>
+      <div class="dd-flags">
+        <label><input id="dd-covers" type="checkbox" checked>Перекрытия</label>
+        <label><input id="dd-zoom" type="checkbox" checked>Transform</label>
+        <label><input id="dd-music" type="checkbox" checked>Музыка дел</label>
+      </div>
+    </div>
+    <div class="dd-grid dd-head"><span>Выпуск</span><span>Дела</span><span>Хрон.</span></div>
+    <div id="dd-list"></div>
+    <footer>
+      <div id="dd-note" role="status" hidden></div>
+      <button id="dd-dest" title="Папка сохранения">
+        <svg viewBox="0 0 24 24"><path d="M2 19V5h8l2 3h10v11z"/></svg>
+        <span></span><b>Изменить</b>
+      </button>
+      <div class="dd-actions">
+        <button id="dd-run" disabled>Собрать</button>
+        <button id="dd-folder" title="Открыть папку" aria-label="Открыть папку">
+          <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>
+        </button>
+      </div>
+    </footer>
+  </section>
   <div id="steps">
     <span class="step active" data-step="1">1 · Файлы</span>
     <span class="sep">→</span>
@@ -99,5 +142,6 @@
 
   <script src="./CSInterface.js"></script>
   <script src="./app.js"></script>
+  <script src="./dd.js"></script>
 </body>
 </html>
